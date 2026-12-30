@@ -1,0 +1,56 @@
+name: Publish to SkillHub
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish.yml']
+  workflow_dispatch:
+    inputs:
+      skill:
+        description: 技能目录名
+        required: true
+        default: selltavo-photo-trending
+        type: string
+      changelog:
+        description: 本次更新说明
+        type: string
+        default: 首次发布
+        required: true
+      publish:
+        description: 正式提交 SkillHub 审核（不勾选仅预检）
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: skillhub-${{ inputs.skill || 'preflight' }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      SKILL: ${{ inputs.skill || 'selltavo-photo-trending' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Dry run
+        run: bash .github/skillhub.sh "$SKILL"
+      - name: Verify SkillHub identity without logging account details
+        env:
+          SKILLHUB_TOKEN: ${{ secrets.SKILLHUB_TOKEN }}
+        run: |
+          test -n "$SKILLHUB_TOKEN" || { echo "::error::Missing SKILLHUB_TOKEN"; exit 1; }
+          python3 "$RUNNER_TEMP/cli/skills_store_cli.py" --skip-self-upgrade auth whoami --host https://api.skillhub.cn >/dev/null 2>&1 || {
+            echo "::error::SkillHub identity check failed. Check token and API connectivity."
+            exit 1
+          }
+          echo "SkillHub identity verified"
+      - name: Submit to SkillHub for review
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+        env:
+          SKILLHUB_TOKEN: ${{ secrets.SKILLHUB_TOKEN }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          python3 "$RUNNER_TEMP/cli/skills_store_cli.py" --skip-self-upgrade publish "skills/$SKILL" --host https://api.skillhub.cn --changelog="$CHANGELOG"
