@@ -1,0 +1,4 @@
+interface:
+  display_name: "SellTavo 带货图文爆款挖掘"
+  short_description: "查询美区 TikTok 带货图文的每日增长、推广达人、商品价格和佣金"
+  default_prompt: "使用 $selltavo-photo-trending 查找美国区最新增长中的带货图文，按潜力排序。"
