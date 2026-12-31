@@ -1,6 +1,67 @@
 {
-  "code":200,
-  "data":{"data_date":"2026-12-30","timezone":"Asia/Shanghai","market":"US","sort":"potential","total":1,"returned":1,"results":[
-    {"post_id":"0000000000000000001","creator":"demo_creator","original_url":"https://www.tiktok.com/@demo_creator/photo/0000000000000000001","cover":null,"caption":"Demo photo post","image_count":4,"views":60000,"likes":1500,"previous_views":40000,"daily_growth":20000,"growth_rate":50,"potential_score":30000,"products":[{"pid":"0000000000000000002","name":"示例保温杯","price_display":"$19.99","starting_price":19.99,"currency":"USD","commission_rate":15,"promotion_creators":3}],"reasons":["较前一日新增播放 20000","新突破 5 万播放"]}
-  ]}
+  "code": 200,
+  "data": {
+    "data_date": "2026-12-30",
+    "timezone": "Asia/Shanghai",
+    "market": "US",
+    "sort": "potential",
+    "total": 1,
+    "returned": 1,
+    "results": [
+      {
+        "post_id": "0000000000000000001",
+        "creator": "demo_creator",
+        "original_url": "https://www.tiktok.com/@demo_creator/photo/0000000000000000001",
+        "cover": null,
+        "caption": "Demo photo post",
+        "image_count": 4,
+        "views": 60000,
+        "likes": 1500,
+        "previous_views": 40000,
+        "daily_growth": 20000,
+        "growth_rate": 50,
+        "potential_score": 30000,
+        "products": [
+          {
+            "pid": "0000000000000000002",
+            "name": "示例保温杯",
+            "price_display": "$19.99",
+            "starting_price": 19.99,
+            "currency": "USD",
+            "commission_rate": 15,
+            "promotion_creators": 3,
+            "product_url": "https://www.tiktok.com/view/product/0000000000000000002",
+            "estimated_commission": 3.0,
+            "product_image": "https://example.com/cup.jpg",
+            "category": "保温杯"
+          }
+        ],
+        "reasons": [
+          "较前一日新增播放 20000",
+          "新突破 5 万播放"
+        ],
+        "creator_url": "https://www.tiktok.com/@demo_creator",
+        "followers": 3500,
+        "posted_at": 1798500000000,
+        "images": [
+          "https://example.com/photo-1.jpg",
+          "https://example.com/photo-2.jpg",
+          "https://example.com/photo-3.jpg",
+          "https://example.com/photo-4.jpg"
+        ],
+        "growth_history": [
+          {
+            "views": 40000,
+            "daily_growth": null,
+            "date": "2026-12-29"
+          },
+          {
+            "views": 60000,
+            "daily_growth": 20000,
+            "date": "2026-12-30"
+          }
+        ]
+      }
+    ]
+  }
 }
