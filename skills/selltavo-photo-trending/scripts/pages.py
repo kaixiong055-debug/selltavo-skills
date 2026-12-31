@@ -101,21 +101,48 @@ def official_command():
     raise ValueError("需要支付宝官方 alipay-bot 组件，未提交新付款")
 
 
-def buyer(args, plan, page, key, mark):
+def reference(text):
+    # Parse labelled, customer-facing lines only. Never infer a number from links or logs.
+    for kind, label, pattern in (("order", "订单号|查询单号", r"[0-9]{10}8282[0-9]{18}"),
+                                 ("trade", "交易号", r"[A-Za-z0-9_.-]{1,128}")):
+        values = set(re.findall(r"(?m)^[ \t>*•-]*(?:"+label+r")[* \t]*[:：][* \t\x60]*("+pattern+r")[* \t\x60\r]*$", text))
+        if values:
+            if len(values)!=1:
+                raise ValueError("存在多个查询号码，保留原单并停止")
+            return {kind:values.pop()}
+    return {}
+
+
+def query_command(cli, ref):
+    if re.fullmatch(r"[0-9]{10}8282[0-9]{18}",ref.get("order") or ""):
+        return [*cli,"402-query-payment-status","--out-shake-no",ref["order"]]
+    if re.fullmatch(r"[A-Za-z0-9_.-]{1,128}",ref.get("trade") or ""):
+        return [*cli,"402-query-payment-status","--trade-no",ref["trade"]]
+    raise ValueError("未保存有效查询号码，保留原单，不得重新支付")
+
+
+def output(raw):
+    sys.stdout.buffer.write(raw)
+    sys.stdout.buffer.flush()
+
+
+def buyer(args, plan, page, key, pending, checking):
     cli = official_command()
     raw = json.dumps(dict(filters=plan["filters"],snapshot=plan["snapshot"],page=page),
                      separators=(",",":"),sort_keys=True)
     common = ["--resource-url","https://"+skillpay.HOST+PATH,"--method","POST","--data",raw,
               "--header","Content-Type:application/json","--header","Idempotency-Key:"+key]
+    state = read(pending) if checking else dict(page=page,key=key,raw=raw,batch=args.all)
+    if state.get("raw",raw)!=raw:
+        raise ValueError("原筛选条件已变更，停止查单")
+    ref = state.get("reference",{})
     with tempfile.TemporaryDirectory() as tmp:
-        if args.order or args.trade:
-            if args.order and re.fullmatch(r"[0-9]{10}8282[0-9]{18}", args.order):
-                label = ["--out-shake-no",args.order]
-            elif args.trade and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", args.trade):
-                label = ["--trade-no",args.trade]
-            else:
-                raise ValueError("原单号码格式错误")
-            cmd = [*cli,"402-query-payment-status",*label]
+        if checking:
+            supplied = {"order":args.order} if args.order else {"trade":args.trade} if args.trade else {}
+            if supplied and ref and supplied!=ref:
+                raise ValueError("查询号码与原单不符")
+            ref = ref or supplied
+            cmd = query_command(cli,ref)
         else:
             session = args.session_id or os.getenv("CODEX_THREAD_ID") or os.getenv("AIPAY_SESSION_ID")
             if not session or not args.intent or not args.intent.strip():
@@ -128,14 +155,42 @@ def buyer(args, plan, page, key, mark):
                 value = str(filename)
             cmd = [*cli,"402-buyer-pay","--session-id",session,flag,value,
                    "--intent-summary",f"原始请求：{args.intent}（第 {page} 页）"]
-            mark()
-        result = subprocess.run(cmd+common,stdout=subprocess.PIPE,timeout=120)
-        text = result.stdout.decode("utf8")
-        data = delivered(text,plan,page) if result.returncode==0 else None
-        if not data:
-            sys.stdout.buffer.write(result.stdout)
-            raise SystemExit(4)
-        return data
+            save(pending,state)
+        deadline = None
+        while True:
+            remaining = deadline-time.monotonic() if deadline else 120
+            if remaining<=0:
+                raise ValueError("等待超时，稍后用 --resume 查询原单")
+            result = subprocess.run(cmd+common,stdout=subprocess.PIPE,timeout=min(120,remaining))
+            text = result.stdout.decode("utf8")
+            status = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("{","[",chr(34))))
+            terminal = any(x in status for x in ("失败","已关闭","已取消","已过期","超时","异常","回执失败","状态未知"))
+            waiting = bool(re.search(r"(?m)^[^{}\n]{0,24}支付待确认",status))
+            data = delivered(text,plan,page) if result.returncode==0 and not terminal and not waiting else None
+            if data:
+                return data
+            if terminal or not waiting:
+                output(result.stdout)
+                raise SystemExit(4)
+            current = reference(text)
+            if current and ref and current!=ref:
+                raise ValueError("查询号码发生变化，已停止等待")
+            ref = ref or current
+            if ref:
+                state["reference"] = ref
+                save(pending,state)
+            if deadline is None:
+                output(result.stdout)
+                if not args.wait or not ref or result.returncode!=0:
+                    raise SystemExit(4)
+                deadline = time.monotonic()+args.wait
+            if result.returncode!=0:
+                output(result.stdout)
+                raise SystemExit(4)
+            if deadline-time.monotonic()<=5:
+                raise ValueError("等待超时，稍后用 --resume 查询原单")
+            time.sleep(5)
+            cmd = query_command(cli,ref)
 
 
 def run(args, directory):
@@ -152,7 +207,7 @@ def run(args, directory):
         raise ValueError("页码从 1 开始")
     if pending.exists() and path(read(pending)["page"]).exists():
         pending.unlink()
-    checking = bool(args.order or args.trade)
+    checking = bool(args.resume or args.order or args.trade)
     if checking:
         if not pending.exists():
             raise ValueError("没有待查原单")
@@ -180,10 +235,10 @@ def run(args, directory):
         if not checking and time.time() >= plan["expires"]:
             raise ValueError("快照到期，已获取页仍可导出，请重新统计后核对范围")
         key = old["key"] if checking else str(uuid.uuid4())
-        item = buyer(args,plan,n,key,lambda:save(pending,dict(page=n,key=key)))
+        item = buyer(args,plan,n,key,pending,checking)
         save(path(n),item)
         pending.unlink()
-    indices = [i for i in range(1,total+1) if path(i).exists()] if args.cached else pages
+    indices = [i for i in range(1,total+1) if path(i).exists()] if args.cached or (checking and old.get("batch")) else pages
     if not indices:
         print(json.dumps({"returned":0,"total":plan["total"]}))
         return
@@ -218,19 +273,25 @@ def main(argv):
     action.add_argument("--page",type=int)
     action.add_argument("--order")
     action.add_argument("--trade")
+    action.add_argument("--resume",action="store_true",help="仅查本地待确认订单，成功后自动生成报告")
+    parser.add_argument("--wait",type=int,default=0,metavar="SECONDS",help="本地交互等待，每页 10～600 秒")
     parser.add_argument("--approve",type=Decimal)
     parser.add_argument("--session-id")
     parser.add_argument("--intent")
     parser.add_argument("--export",type=Path)
     args, extra = parser.parse_known_args(argv)
+    if args.wait and (not 10<=args.wait<=600 or args.count or args.cached):
+        parser.error("--wait 仅限分页和原单查询，范围 10～600 秒")
+    if args.approve is not None and (args.resume or args.order or args.trade or args.cached):
+        parser.error("恢复或导出不接受新付款授权")
     if args.count:
-        if args.approve is not None or args.export or any((args.all,args.next,args.cached,args.page,args.order,args.trade)):
+        if args.approve is not None or args.export or any((args.all,args.next,args.cached,args.page,args.order,args.trade,args.resume)):
             parser.error("统计只能使用筛选参数")
         _,filters = skillpay.parse(["--dry-run",*extra])
         if "limit" in filters:
             parser.error("统计不指定 limit")
         return count(filters)
-    if extra or not any((args.all,args.next,args.cached,args.page,args.order,args.trade)):
+    if extra or not any((args.all,args.next,args.cached,args.page,args.order,args.trade,args.resume)):
         parser.error("请选择 --all、--next、--page N、--cached 或查询原单，不要修改快照条件")
     if args.export and (args.export.exists() or args.export.suffix.lower()!=".xlsx" or not args.export.parent.is_dir()):
         parser.error("请指定不存在的 .xlsx 文件及有效目录")
@@ -248,6 +309,8 @@ def main(argv):
 if __name__=="__main__":
     try:
         main(sys.argv[1:])
+    except (KeyboardInterrupt,subprocess.TimeoutExpired):
+        sys.exit("已停止等待，保留原单。请用 --resume 查询，不要重复付款。")
     except ValueError as exc:
         sys.exit(str(exc) if type(exc) is ValueError else "数据格式异常，请核对原单")
     except Exception:

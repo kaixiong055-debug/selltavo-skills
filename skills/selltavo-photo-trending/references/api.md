@@ -32,3 +32,9 @@ POST /openapi/v1/skills/photo-trending，JSON 请求字段由命令行参数去�
 同一 HTTPS 域名下，POST /openapi/v1/skills/photo-trending/count 使用上述筛选参数，不允许 limit。返回 data_date、snapshot、expires（Unix 秒）、total、page_size、pages、amount_per_page、estimated_cny。统计无支付请求，每个服务实例每分钟最多 60 次，同条件 5 分钟内可复用快照。
 
 POST /openapi/v1/skills/photo-trending/page 使用包含 snapshot、从 1 开始的 page 和原筛选对象 filters 的 JSON。每页独立 UUID v4 作为 Idempotency-Key。只接受 0.01 CNY 正式账单。交付结果包含 page、pages、has_more、returned 和 results。410 表示快照或页码不可用，429 表示请求过多，503 可能为暂停接单。不要因错误重付。
+
+## 1.7.0 等待与恢复
+
+- 本地终端在渠道允许时可加 --wait 180。通过官方 402-query-payment-status 查询。未设置则不轮询。请保持进程运行，不能保证聊天界面实时转发终端输出。
+- --snapshot <快照> --resume 不需要新的付款授权，仅限本机原单。--resume 不得与 --approve 同用。批量任务中途恢复会合并同快照的已获取页，余下页面用 --all 核算剩余费用。
+- pending.json 只保存业务请求、幂等号、页码、批量标志和有效查询号码，不保存二维码、支付链接或付款凭证。报告生成失败仍保留已验证明细，可用 --cached 重新生成。
